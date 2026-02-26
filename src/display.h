@@ -11,9 +11,7 @@ class LGFX : public lgfx::LGFX_Device {
     lgfx::Panel_ST7796   _panel;
     lgfx::Bus_SPI        _bus;
     lgfx::Light_PWM      _light;
-    // XPT2046 touch is NOT registered with LovyanGFX — it tries to open the flash
-    // SPI bus (host 0) by default, which fails.  Touch is handled directly via the
-    // ESP-IDF SPI driver in main.cpp after LovyanGFX has initialised VSPI.
+    lgfx::Touch_XPT2046  _touch;
 
 public:
     LGFX() {
@@ -25,7 +23,7 @@ public:
             cfg.freq_write  = 40000000;
             cfg.freq_read   = 16000000;
             cfg.spi_3wire   = false;
-            cfg.use_lock    = false;  // single-threaded; locking causes deadlock on shared-bus touch reads
+            cfg.use_lock    = true;
             cfg.dma_channel = SPI_DMA_CH_AUTO;
             cfg.pin_sclk    = TFT_CLK;
             cfg.pin_mosi    = TFT_MOSI;
@@ -65,6 +63,33 @@ public:
             cfg.pwm_channel = 7;
             _light.config(cfg);
             _panel.setLight(&_light);
+        }
+
+        // ── XPT2046 touch (shares VSPI bus with LCD) ──────────────────────────
+        // bus_shared=true makes LovyanGFX reuse the panel's SPI bus directly,
+        // so there is no separate spi_bus_add_device call and no bus conflicts.
+        // spi_host must be set explicitly; the default (host 0) is the flash bus.
+        {
+            auto cfg = _touch.config();
+            cfg.pin_cs          = TOUCH_CS;
+            cfg.pin_int         = TOUCH_IRQ;
+            cfg.bus_shared      = true;
+            cfg.spi_host        = VSPI_HOST;
+            cfg.freq            = 2500000;
+            cfg.offset_rotation = 0;
+            // With gfx.setRotation(1), LovyanGFX maps:
+            //   landscape_x = (panel_height-1) - map(raw_y, y_min, y_max, 0, height-1)
+            //   landscape_y = map(raw_x, x_min, x_max, 0, width-1)
+            // The original manual code used map(x_raw, X_MAX, X_MIN, ...) — inverted X.
+            // Replicate that by swapping x_min ↔ x_max here.
+            // If touch axes feel wrong after flashing, try swapping y_min↔y_max or
+            // swapping the x and y calibration pairs entirely.
+            cfg.x_min           = TOUCH_CAL_X_MAX;  // inverted: 3800
+            cfg.x_max           = TOUCH_CAL_X_MIN;  // inverted: 300
+            cfg.y_min           = TOUCH_CAL_Y_MIN;  // 300
+            cfg.y_max           = TOUCH_CAL_Y_MAX;  // 3800
+            _touch.config(cfg);
+            _panel.setTouch(&_touch);
         }
 
         setPanel(&_panel);

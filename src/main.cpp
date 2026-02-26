@@ -2,7 +2,6 @@
 #include <WiFi.h>
 #include <ArduinoOTA.h>
 #include <lvgl.h>
-#include <driver/spi_master.h>
 
 #include "config.h"
 #include "display.h"
@@ -40,78 +39,24 @@ static void lvgl_flush_cb(lv_disp_drv_t *drv, const lv_area_t *area, lv_color_t 
 }
 
 #if TOUCH_ENABLED
-// ── XPT2046 touch via direct ESP-IDF SPI ─────────────────────────────────────
-// LovyanGFX's built-in XPT2046 driver defaults spi_host=0 (flash bus) and fails
-// to initialise.  We add the touch chip as a second device on the already-open
-// VSPI bus (host 2) after gfx.init(), then read it ourselves before each
-// lv_timer_handler() call so we never overlap with display flushes.
-
-static spi_device_handle_t g_touch_spi = nullptr;
-static lv_indev_data_t     g_touch_buf = {};
-
-static bool touch_spi_init() {
-    pinMode(TOUCH_CS,  OUTPUT);
-    digitalWrite(TOUCH_CS, HIGH);
-    pinMode(TOUCH_IRQ, INPUT);
-
-    spi_device_interface_config_t cfg = {};
-    cfg.clock_speed_hz = 2000000;   // XPT2046 max 2.5 MHz
-    cfg.mode           = 0;
-    cfg.spics_io_num   = TOUCH_CS;
-    cfg.queue_size     = 1;
-    cfg.flags          = SPI_DEVICE_NO_DUMMY;
-
-    esp_err_t r = spi_bus_add_device(VSPI_HOST, &cfg, &g_touch_spi);
-    if (r != ESP_OK) {
-        Serial.printf("Touch SPI add_device failed: %d\n", r);
-        return false;
-    }
-    Serial.println("Touch: XPT2046 on VSPI OK");
-    return true;
-}
-
-// Send one XPT2046 command and return the 12-bit ADC result.
-static int xpt2046_read_raw(uint8_t cmd) {
-    uint8_t tx[3] = { cmd, 0, 0 };
-    uint8_t rx[3] = { 0,   0, 0 };
-    spi_transaction_t t = {};
-    t.length    = 24;
-    t.tx_buffer = tx;
-    t.rx_buffer = rx;
-    spi_device_polling_transmit(g_touch_spi, &t);
-    // Response: 1 null bit + 12 data bits packed into bytes 1–2
-    return (((int)rx[1] << 8) | rx[2]) >> 3;
-}
-
-static void touch_update() {
-    if (!g_touch_spi || digitalRead(TOUCH_IRQ) == HIGH) {
-        g_touch_buf.state = LV_INDEV_STATE_RELEASED;
-        return;
-    }
-
-    // Average a few samples to reduce noise
-    int x_sum = 0, y_sum = 0;
-    for (int i = 0; i < 4; i++) {
-        x_sum += xpt2046_read_raw(0xD0);  // X position
-        y_sum += xpt2046_read_raw(0x90);  // Y position
-    }
-    int x_raw = x_sum / 4;
-    int y_raw = y_sum / 4;
-
-    // Landscape rotation 1 (90° CW from portrait): swap X/Y axes and invert X.
-    // Adjust TOUCH_CAL values in config.h if the mapping feels wrong or mirrored.
-    int sx = map(y_raw, TOUCH_CAL_Y_MIN, TOUCH_CAL_Y_MAX, DISP_WIDTH  - 1, 0);
-    int sy = map(x_raw, TOUCH_CAL_X_MAX, TOUCH_CAL_X_MIN, 0, DISP_HEIGHT - 1);
-    sx = constrain(sx, 0, DISP_WIDTH  - 1);
-    sy = constrain(sy, 0, DISP_HEIGHT - 1);
-
-    g_touch_buf.state   = LV_INDEV_STATE_PRESSED;
-    g_touch_buf.point.x = sx;
-    g_touch_buf.point.y = sy;
-}
+// ── XPT2046 touch via LovyanGFX built-in driver ───────────────────────────────
+// Touch is registered in display.h (lgfx::Touch_XPT2046, bus_shared=true,
+// spi_host=VSPI_HOST).  LovyanGFX owns bus coordination — no manual SPI needed.
+// gfx.getTouch() is safe to call from within lv_timer_handler() because LVGL
+// reads input devices before issuing display flushes in the same tick.
 
 static void lvgl_touch_cb(lv_indev_drv_t *, lv_indev_data_t *data) {
-    *data = g_touch_buf;   // serve buffered data — no SPI inside this callback
+    uint16_t x, y;
+    if (gfx.getTouch(&x, &y)) {
+        data->state   = LV_INDEV_STATE_PRESSED;
+        data->point.x = x;
+        data->point.y = y;
+        // Serial.print(x);
+        // Serial.write('\t');
+        // Serial.println(y);
+    } else {
+        data->state = LV_INDEV_STATE_RELEASED;
+    }
 }
 #endif
 
@@ -146,11 +91,6 @@ void setup() {
     gfx.setRotation(1);   // landscape
     gfx.setBrightness(BRIGHTNESS_FULL);
     gfx.fillScreen(TFT_BLACK);
-
-#if TOUCH_ENABLED
-    // ── Touch (XPT2046 on VSPI, added after LovyanGFX has opened the bus) ─────
-    touch_spi_init();
-#endif
 
     // ── LVGL ──────────────────────────────────────────────────────────────────
     lv_init();
@@ -228,12 +168,6 @@ void setup() {
 void loop() {
     // Handle OTA requests (non-blocking when idle)
     ArduinoOTA.handle();
-
-#if TOUCH_ENABLED
-    // Sample touch while SPI bus is idle — must happen BEFORE lv_timer_handler()
-    // so the callback just serves buffered data without touching the SPI bus.
-    touch_update();
-#endif
 
     // Drive LVGL
     lv_timer_handler();
