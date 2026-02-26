@@ -40,8 +40,9 @@ static void lvgl_flush_cb(lv_disp_drv_t *drv, const lv_area_t *area, lv_color_t 
 
 #if TOUCH_ENABLED
 // ── XPT2046 touch via LovyanGFX built-in driver ───────────────────────────────
-// Touch is registered in display.h (lgfx::Touch_XPT2046, bus_shared=true,
-// spi_host=VSPI_HOST).  LovyanGFX owns bus coordination — no manual SPI needed.
+// Touch is registered in display.h (lgfx::Touch_XPT2046, bus_shared=false,
+// spi_host=VSPI_HOST).  LovyanGFX adds a separate SPI device for touch on the
+// same VSPI bus and coordinates reads with display flushes via its bus lock.
 // gfx.getTouch() is safe to call from within lv_timer_handler() because LVGL
 // reads input devices before issuing display flushes in the same tick.
 

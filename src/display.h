@@ -72,9 +72,12 @@ public:
         {
             auto cfg = _touch.config();
             cfg.pin_cs          = TOUCH_CS;
-            cfg.pin_int         = TOUCH_IRQ;
-            cfg.bus_shared      = true;
-            cfg.spi_host        = VSPI_HOST;
+            cfg.pin_int         = TOUCH_IRQ;  // GPIO36 is input-only; use polling instead
+            cfg.pin_sclk        = TFT_CLK;
+            cfg.pin_mosi        = TFT_MOSI;
+            cfg.pin_miso        = TFT_MISO;
+            cfg.bus_shared      = true;       // open a separate SPI device on VSPI (not shared handle)
+            cfg.spi_host        = VSPI_HOST;  // must match display bus — default would be flash SPI (host 0)
             cfg.freq            = 2500000;
             cfg.offset_rotation = 0;
             // With gfx.setRotation(1), LovyanGFX maps:
@@ -84,10 +87,10 @@ public:
             // Replicate that by swapping x_min ↔ x_max here.
             // If touch axes feel wrong after flashing, try swapping y_min↔y_max or
             // swapping the x and y calibration pairs entirely.
-            cfg.x_min           = TOUCH_CAL_X_MAX;  // inverted: 3800
-            cfg.x_max           = TOUCH_CAL_X_MIN;  // inverted: 300
-            cfg.y_min           = TOUCH_CAL_Y_MIN;  // 300
-            cfg.y_max           = TOUCH_CAL_Y_MAX;  // 3800
+            cfg.x_min           = TOUCH_CAL_X_MIN;  // inverted: 3800
+            cfg.x_max           = TOUCH_CAL_X_MAX;  // inverted: 300
+            cfg.y_min           = TOUCH_CAL_Y_MAX;  // 300
+            cfg.y_max           = TOUCH_CAL_Y_MIN;  // 3800
             _touch.config(cfg);
             _panel.setTouch(&_touch);
         }
