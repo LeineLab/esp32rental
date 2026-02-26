@@ -52,9 +52,6 @@ static void lvgl_touch_cb(lv_indev_drv_t *, lv_indev_data_t *data) {
         data->state   = LV_INDEV_STATE_PRESSED;
         data->point.x = x;
         data->point.y = y;
-        // Serial.print(x);
-        // Serial.write('\t');
-        // Serial.println(y);
     } else {
         data->state = LV_INDEV_STATE_RELEASED;
     }
