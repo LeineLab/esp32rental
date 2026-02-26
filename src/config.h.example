@@ -1,0 +1,73 @@
+#pragma once
+
+// ── WiFi ──────────────────────────────────────────────────────────────────────
+#define WIFI_SSID     "your-wifi-ssid"
+#define WIFI_PASSWORD "your-wifi-password"
+
+// ── MakerSpaceAPI ─────────────────────────────────────────────────────────────
+#define API_BASE_URL  "http://192.168.1.100:8000"
+#define API_TOKEN     "your-device-api-token"
+
+// ── Display (ST7796S) — 4.0" ESP32-32E  ──────────────────────────────────────
+// https://www.lcdwiki.com/4.0inch_ESP32-32E_Display
+// SPI bus shared by LCD and XPT2046 touch
+#define TFT_CLK   14
+#define TFT_MOSI  13
+#define TFT_MISO  12
+#define TFT_CS    15
+#define TFT_DC     2
+#define TFT_RST   -1   // Tied to ESP32 EN; use -1
+#define TFT_BL    27   // Backlight PWM (active HIGH)
+
+// Display resolution in landscape mode
+#define DISP_WIDTH  480
+#define DISP_HEIGHT 320
+
+// Backlight brightness: 0–255
+#define BRIGHTNESS_FULL   200
+#define BRIGHTNESS_DIM     25
+
+// ── Touch (XPT2046) — shares main SPI bus ─────────────────────────────────────
+#define TOUCH_CS   33
+#define TOUCH_IRQ  36
+
+// XPT2046 calibration (adjust with a calibration sketch)
+#define TOUCH_CAL_X_MIN   300
+#define TOUCH_CAL_X_MAX  3800
+#define TOUCH_CAL_Y_MIN   300
+#define TOUCH_CAL_Y_MAX  3800
+
+// Touch enabled (no pin conflict — I2C is on IO32/IO25, separate from SPI)
+#define TOUCH_ENABLED 1
+
+// ── PN532 NFC Reader (I2C) ────────────────────────────────────────────────────
+// Board exposes IO32 (SDA) and IO25 (SCL) as dedicated I2C pads — no conflicts.
+#define PN532_SDA  32
+#define PN532_SCL  25
+
+// ── UHF RFID Reader (Serial0 — GPIO1/GPIO3) ───────────────────────────────────
+// Connected to the default UART0 pins, which also serve as the USB serial port.
+// This means USB serial is occupied; flashing and debug must be done via OTA.
+// The reader sends "\nU{EPC}\r\n" — communication is one-directional (RX only).
+#define UHF_SERIAL   Serial0
+#define UHF_RX_PIN   3   // input-only GPIO; connect Fonkan TX here
+#define UHF_TX_PIN   1   // not connected (reader does not require commands)
+#define UHF_BAUD     38400
+
+// ── RGB LED (common anode — active LOW) ──────────────────────────────────────
+#define LED_R  22
+#define LED_G  16
+#define LED_B  17
+
+// ── Timeouts ──────────────────────────────────────────────────────────────────
+#define TIMEOUT_DIM_MS      20000   // dim display after idle on logged-out screen
+#define TIMEOUT_LOGOUT_MS   30000   // auto-logout on logged-in / mode screens
+#define TIMEOUT_ERROR_MS     5000   // duration of "not authorized" screen
+
+// ── OTA ───────────────────────────────────────────────────────────────────────
+// Device will be reachable via Arduino IDE / espota.py at this hostname.
+#define OTA_HOSTNAME  "esp32-rental"
+#define OTA_PASSWORD  "your-ota-password"
+
+// ── HTTP ──────────────────────────────────────────────────────────────────────
+#define HTTP_TIMEOUT_MS  8000
