@@ -38,9 +38,10 @@ struct Lang {
     const char *card_unknown;     // "Card not registered"
 
     // General
-    const char *loading;          // "Loading..."
-    const char *error_api;        // "API error, try again"
-    const char *no_connection;    // "No connection"
+    const char *loading;             // "Loading..."
+    const char *error_api;           // "API error, try again"
+    const char *no_connection;       // "No connection"
+    const char *rental_confirmed;    // "Rental confirmed!"
 };
 
 static const Lang LANG_EN = {
@@ -76,6 +77,7 @@ static const Lang LANG_EN = {
     .loading          = "Loading...",
     .error_api        = "API error, try again",
     .no_connection    = "No connection",
+    .rental_confirmed = "Rental confirmed!",
 };
 
 static const Lang LANG_DE = {
@@ -111,6 +113,7 @@ static const Lang LANG_DE = {
     .loading          = "Lädt...",
     .error_api        = "API-Fehler, erneut versuchen",
     .no_connection    = "Keine Verbindung",
+    .rental_confirmed = "Ausleihe bestätigt!",
 };
 
 // Active language — set at runtime

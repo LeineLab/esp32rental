@@ -108,8 +108,20 @@
 #define LV_FONT_UNSCII_8                 0
 #define LV_FONT_UNSCII_16                0
 
-#define LV_FONT_CUSTOM_DECLARE
-#define LV_FONT_DEFAULT &lv_font_montserrat_14
+/* When LVGL_EXT_FONTS is defined (via platformio.ini build flag after running
+ * scripts/gen_fonts.sh), declare and use custom extended-Latin Montserrat fonts
+ * from src/fonts/. Otherwise fall back to the built-in ASCII-only fonts. */
+#ifdef LVGL_EXT_FONTS
+  #define LV_FONT_CUSTOM_DECLARE \
+    extern lv_font_t montserrat_ext_14; \
+    extern lv_font_t montserrat_ext_20; \
+    extern lv_font_t montserrat_ext_24; \
+    extern lv_font_t montserrat_ext_28;
+  #define LV_FONT_DEFAULT &montserrat_ext_14
+#else
+  #define LV_FONT_CUSTOM_DECLARE
+  #define LV_FONT_DEFAULT &lv_font_montserrat_14
+#endif
 
 #define LV_FONT_FMT_TXT_LARGE   0
 #define LV_USE_FONT_SUBPX       0

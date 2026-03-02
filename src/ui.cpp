@@ -4,7 +4,27 @@
 #include "led.h"
 #include <Arduino.h>
 #include <WiFi.h>
+#include <set>
+#include <string>
 #include <vector>
+
+// ── Font aliases ───────────────────────────────────────────────────────────────
+// When LVGL_EXT_FONTS is defined (see platformio.ini), custom font files in
+// src/fonts/ are used — these cover ASCII + Latin Extended (umlauts etc.).
+// Without the flag the built-in LVGL Montserrat fonts are used (ASCII only).
+// Run scripts/gen_fonts.sh to generate the custom font files, then uncomment
+// -DLVGL_EXT_FONTS in platformio.ini.
+#ifdef LVGL_EXT_FONTS
+  #define MY_FONT_14 (&montserrat_ext_14)
+  #define MY_FONT_20 (&montserrat_ext_20)
+  #define MY_FONT_24 (&montserrat_ext_24)
+  #define MY_FONT_28 (&montserrat_ext_28)
+#else
+  #define MY_FONT_14 (&lv_font_montserrat_14)
+  #define MY_FONT_20 (&lv_font_montserrat_20)
+  #define MY_FONT_24 (&lv_font_montserrat_24)
+  #define MY_FONT_28 (&lv_font_montserrat_28)
+#endif
 
 // ── Globals ───────────────────────────────────────────────────────────────────
 
@@ -27,6 +47,19 @@ static lv_obj_t *lbl_wifi_status = nullptr;   // on logged-out screen
 static lv_obj_t *lbl_hello       = nullptr;   // on home screen
 static lv_obj_t *lbl_ret_status  = nullptr;   // on return screen
 
+// Home screen — button labels for language switching
+static lv_obj_t *lbl_btn_rent    = nullptr;
+static lv_obj_t *lbl_btn_return  = nullptr;
+static lv_obj_t *lbl_btn_logout  = nullptr;
+
+// Return screen — labels for language switching
+static lv_obj_t *lbl_return_title   = nullptr;
+static lv_obj_t *lbl_ret_back_btn   = nullptr;
+
+// Rent screen — labels for language switching
+static lv_obj_t *lbl_rent_title     = nullptr;
+static lv_obj_t *lbl_rent_back_btn  = nullptr;
+
 // Rent list container (scrollable)
 static lv_obj_t *rent_list_cont = nullptr;
 static lv_obj_t *lbl_rent_hint  = nullptr;
@@ -36,11 +69,17 @@ static lv_obj_t *lbl_confirm    = nullptr;
 // Scanned items for rent mode
 static std::vector<ScannedItem> g_items;
 
+// Per-session deduplication: TIDs processed in the current RETURNING/RENTING session
+static std::set<std::string> g_scanned_tids;
+
 // Pending NFC ID for async login flow
 static uint64_t      g_pending_nfc      = 0;
 static bool          g_login_pending    = false;
 // Cooldown after an unknown-card scan so the same card doesn't retrigger immediately
 static unsigned long g_nfc_cooldown_until = 0;
+
+// Function Prototype
+static void show_popup(const char *msg, bool success);
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -67,7 +106,7 @@ static lv_obj_t *make_btn(lv_obj_t *parent, const char *text,
     lv_obj_t *lbl = lv_label_create(btn);
     lv_label_set_text(lbl, text);
     lv_obj_set_style_text_color(lbl, lv_color_white(), 0);
-    lv_obj_set_style_text_font(lbl, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_font(lbl, MY_FONT_20, 0);
     lv_obj_center(lbl);
     return btn;
 }
@@ -88,11 +127,27 @@ static lv_obj_t *make_label(lv_obj_t *parent, const char *text,
 
 static void cb_lang(lv_event_t *e) {
     g_lang = (g_lang == &LANG_EN) ? &LANG_DE : &LANG_EN;
-    // Update only the two labels that carry language-specific text.
-    // No screen rebuild needed — lv_label_set_text is safe inside an event callback.
+
+    // Logged-out screen
     lv_label_set_text(lbl_lang_btn, g_lang->lang_name);
     lv_obj_t *lbl_wait = (lv_obj_t *)lv_event_get_user_data(e);
     if (lbl_wait) lv_label_set_text(lbl_wait, g_lang->waiting);
+
+    // Home screen
+    if (lbl_btn_rent)   lv_label_set_text(lbl_btn_rent,   g_lang->btn_rent);
+    if (lbl_btn_return) lv_label_set_text(lbl_btn_return, g_lang->btn_return);
+    if (lbl_btn_logout) lv_label_set_text(lbl_btn_logout, g_lang->btn_logout);
+
+    // Return screen
+    if (lbl_return_title) lv_label_set_text(lbl_return_title, g_lang->return_title);
+    if (lbl_ret_back_btn) lv_label_set_text(lbl_ret_back_btn, g_lang->btn_back);
+    if (lbl_ret_status)   lv_label_set_text(lbl_ret_status,   g_lang->scan_to_return);
+
+    // Rent screen
+    if (lbl_rent_title)    lv_label_set_text(lbl_rent_title,    g_lang->rent_title);
+    if (lbl_rent_back_btn) lv_label_set_text(lbl_rent_back_btn, g_lang->btn_back);
+    if (lbl_confirm)       lv_label_set_text(lbl_confirm,       g_lang->btn_confirm);
+    if (lbl_rent_hint)     lv_label_set_text(lbl_rent_hint,     g_lang->scan_to_rent);
 }
 
 static void build_screen_logout() {
@@ -111,23 +166,18 @@ static void build_screen_logout() {
     lbl_lang_btn = lv_label_create(btn_lang);
     lv_label_set_text(lbl_lang_btn, g_lang->lang_name);
     lv_obj_set_style_text_color(lbl_lang_btn, lv_color_hex(0x4a90d9), 0);
-    lv_obj_set_style_text_font(lbl_lang_btn, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(lbl_lang_btn, MY_FONT_14, 0);
     lv_obj_center(lbl_lang_btn);
 
     // Waiting label — centred
     lv_obj_t *lbl_wait = make_label(scr_logout, g_lang->waiting,
-                                     &lv_font_montserrat_24, lv_color_hex(0xe0e0e0));
+                                     MY_FONT_24, lv_color_hex(0xe0e0e0));
     lv_obj_center(lbl_wait);
     lv_obj_set_y(lbl_wait, -10);
 
-    // NFC icon hint (small, below)
-    lv_obj_t *lbl_hint = make_label(scr_logout, "[ NFC ]",
-                                     &lv_font_montserrat_14, lv_color_hex(0x666699));
-    lv_obj_align(lbl_hint, LV_ALIGN_CENTER, 0, 30);
-
     // WiFi status indicator — bottom left
     lbl_wifi_status = lv_label_create(scr_logout);
-    lv_obj_set_style_text_font(lbl_wifi_status, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(lbl_wifi_status, MY_FONT_14, 0);
     lv_obj_align(lbl_wifi_status, LV_ALIGN_BOTTOM_LEFT, 10, -10);
     bool wifi_ok = (WiFi.status() == WL_CONNECTED);
     lv_label_set_text(lbl_wifi_status,
@@ -145,11 +195,11 @@ static void build_screen_noauth() {
     scr_noauth = make_screen();
 
     lv_obj_t *lbl1 = make_label(scr_noauth, g_lang->not_authorized,
-                                  &lv_font_montserrat_20, lv_color_hex(0xff6b6b));
+                                  MY_FONT_20, lv_color_hex(0xff6b6b));
     lv_obj_align(lbl1, LV_ALIGN_CENTER, 0, -20);
 
     lv_obj_t *lbl2 = make_label(scr_noauth, g_lang->contact_manager,
-                                  &lv_font_montserrat_14, lv_color_hex(0xaaaaaa));
+                                  MY_FONT_14, lv_color_hex(0xaaaaaa));
     lv_obj_align(lbl2, LV_ALIGN_CENTER, 0, 20);
 }
 
@@ -169,26 +219,29 @@ static void build_screen_home() {
     scr_home = make_screen();
 
     // Hello label — top area
-    lbl_hello = make_label(scr_home, "Hello!", &lv_font_montserrat_28, lv_color_hex(0xe0e0e0));
+    lbl_hello = make_label(scr_home, "Hello!", MY_FONT_28, lv_color_hex(0xe0e0e0));
     lv_obj_align(lbl_hello, LV_ALIGN_TOP_MID, 0, 28);
 
     // Rent / Return buttons — large, side by side
     lv_obj_t *btn_rent = make_btn(scr_home, g_lang->btn_rent,
                                    lv_color_hex(0x2ecc71), cb_rent);
-    lv_obj_set_size(btn_rent, 128, 80);
-    lv_obj_align(btn_rent, LV_ALIGN_CENTER, -72, 16);
+    lv_obj_set_size(btn_rent, 160, 80);
+    lv_obj_align(btn_rent, LV_ALIGN_CENTER, -90, 16);
+    lbl_btn_rent = lv_obj_get_child(btn_rent, 0);
 
     lv_obj_t *btn_ret = make_btn(scr_home, g_lang->btn_return,
                                   lv_color_hex(0x3498db), cb_return);
-    lv_obj_set_size(btn_ret, 128, 80);
-    lv_obj_align(btn_ret, LV_ALIGN_CENTER, 72, 16);
+    lv_obj_set_size(btn_ret, 160, 80);
+    lv_obj_align(btn_ret, LV_ALIGN_CENTER, 90, 16);
+    lbl_btn_return = lv_obj_get_child(btn_ret, 0);
 
     // Logout button — bottom right, small
     lv_obj_t *btn_lo = make_btn(scr_home, g_lang->btn_logout,
                                  lv_color_hex(0x555577), cb_logout);
     lv_obj_set_size(btn_lo, 90, 32);
     lv_obj_align(btn_lo, LV_ALIGN_BOTTOM_RIGHT, -8, -8);
-    lv_obj_set_style_text_font(lv_obj_get_child(btn_lo, 0), &lv_font_montserrat_14, 0);
+    lbl_btn_logout = lv_obj_get_child(btn_lo, 0);
+    lv_obj_set_style_text_font(lbl_btn_logout, MY_FONT_14, 0);
 }
 
 // ── Screen: Return Mode ───────────────────────────────────────────────────────
@@ -201,21 +254,21 @@ static void build_screen_return() {
     scr_return = make_screen();
 
     // Title
-    make_label(scr_return, g_lang->return_title,
-               &lv_font_montserrat_20, lv_color_hex(0xe0e0e0));;
-    lv_obj_t *lbl_title = lv_obj_get_child(scr_return, 0);
-    lv_obj_align(lbl_title, LV_ALIGN_TOP_MID, 0, 14);
+    lbl_return_title = make_label(scr_return, g_lang->return_title,
+                                   MY_FONT_20, lv_color_hex(0xe0e0e0));
+    lv_obj_align(lbl_return_title, LV_ALIGN_TOP_MID, 0, 14);
 
     // Back button
     lv_obj_t *btn_back = make_btn(scr_return, g_lang->btn_back,
                                    lv_color_hex(0x555577), cb_ret_back);
     lv_obj_set_size(btn_back, 80, 32);
     lv_obj_align(btn_back, LV_ALIGN_BOTTOM_LEFT, 8, -8);
-    lv_obj_set_style_text_font(lv_obj_get_child(btn_back, 0), &lv_font_montserrat_14, 0);
+    lbl_ret_back_btn = lv_obj_get_child(btn_back, 0);
+    lv_obj_set_style_text_font(lbl_ret_back_btn, MY_FONT_14, 0);
 
     // Status label — centre
     lbl_ret_status = make_label(scr_return, g_lang->scan_to_return,
-                                 &lv_font_montserrat_20, lv_color_hex(0xaaaaaa));
+                                 MY_FONT_20, lv_color_hex(0xaaaaaa));
     lv_obj_center(lbl_ret_status);
 }
 
@@ -259,16 +312,17 @@ static void build_screen_rent() {
     scr_rent = make_screen();
 
     // Title
-    lv_obj_t *lbl_title = make_label(scr_rent, g_lang->rent_title,
-                                      &lv_font_montserrat_20, lv_color_hex(0xe0e0e0));
-    lv_obj_align(lbl_title, LV_ALIGN_TOP_MID, 0, 14);
+    lbl_rent_title = make_label(scr_rent, g_lang->rent_title,
+                                 MY_FONT_20, lv_color_hex(0xe0e0e0));
+    lv_obj_align(lbl_rent_title, LV_ALIGN_TOP_MID, 0, 14);
 
     // Back button
     lv_obj_t *btn_back = make_btn(scr_rent, g_lang->btn_back,
                                    lv_color_hex(0x555577), cb_rent_back);
     lv_obj_set_size(btn_back, 80, 32);
     lv_obj_align(btn_back, LV_ALIGN_BOTTOM_LEFT, 8, -8);
-    lv_obj_set_style_text_font(lv_obj_get_child(btn_back, 0), &lv_font_montserrat_14, 0);
+    lbl_rent_back_btn = lv_obj_get_child(btn_back, 0);
+    lv_obj_set_style_text_font(lbl_rent_back_btn, MY_FONT_14, 0);
 
     // Confirm button
     btn_confirm = make_btn(scr_rent, g_lang->btn_confirm,
@@ -276,7 +330,7 @@ static void build_screen_rent() {
     lv_obj_set_size(btn_confirm, 180, 36);
     lv_obj_align(btn_confirm, LV_ALIGN_BOTTOM_RIGHT, -8, -8);
     lbl_confirm = lv_obj_get_child(btn_confirm, 0);
-    lv_obj_set_style_text_font(lbl_confirm, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(lbl_confirm, MY_FONT_14, 0);
 
     // Scrollable list container
     rent_list_cont = lv_obj_create(scr_rent);
@@ -297,7 +351,7 @@ static void build_screen_rent() {
     lbl_rent_hint = lv_label_create(rent_list_cont);
     lv_label_set_text(lbl_rent_hint, g_lang->scan_to_rent);
     lv_obj_set_style_text_color(lbl_rent_hint, lv_color_hex(0x666699), 0);
-    lv_obj_set_style_text_font(lbl_rent_hint, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(lbl_rent_hint, MY_FONT_14, 0);
     lv_obj_center(lbl_rent_hint);
 }
 
@@ -326,7 +380,7 @@ static void add_rent_row(int idx) {
     lv_obj_set_flex_grow(lbl, 1);
     lv_obj_set_style_text_color(lbl,
         item.rented_by_id != 0 ? lv_color_hex(0xff9900) : lv_color_hex(0xdddddd), 0);
-    lv_obj_set_style_text_font(lbl, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(lbl, MY_FONT_14, 0);
 
     // X delete button
     lv_obj_t *del = lv_btn_create(row);
@@ -371,9 +425,12 @@ static void do_confirm_all_rentals() {
             all_ok = false;
         }
     }
-    (void)all_ok;
-    // Log out after completing rental
-    ui_show_logged_out();
+    // Show confirmation popup, then log out after it closes
+    show_popup(all_ok ? g_lang->rental_confirmed : g_lang->error_api, all_ok);
+    lv_timer_t *t = lv_timer_create(
+        [](lv_timer_t *) { ui_show_logged_out(); },
+        2600, nullptr);
+    lv_timer_set_repeat_count(t, 1);
 }
 
 static void cb_confirm_rental(lv_event_t *) {
@@ -406,12 +463,12 @@ static void cb_confirm_rental(lv_event_t *) {
 
         lv_obj_t *lbl_title = lv_label_create(mbox);
         lv_label_set_text(lbl_title, g_lang->takeover_title);
-        lv_obj_set_style_text_font(lbl_title, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_font(lbl_title, MY_FONT_14, 0);
         lv_obj_set_style_text_color(lbl_title, lv_color_hex(0xff9900), 0);
 
         lv_obj_t *lbl_msg = lv_label_create(mbox);
         lv_label_set_text(lbl_msg, g_lang->takeover_msg);
-        lv_obj_set_style_text_font(lbl_msg, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_font(lbl_msg, MY_FONT_14, 0);
         lv_obj_set_style_text_color(lbl_msg, lv_color_hex(0xcccccc), 0);
         lv_label_set_long_mode(lbl_msg, LV_LABEL_LONG_WRAP);
         lv_obj_set_width(lbl_msg, 356);
@@ -429,12 +486,12 @@ static void cb_confirm_rental(lv_event_t *) {
         lv_obj_t *btn_cancel = make_btn(btn_row, g_lang->btn_cancel,
                                          lv_color_hex(0x555577), cb_takeover_cancel, mbox);
         lv_obj_set_size(btn_cancel, 110, 36);
-        lv_obj_set_style_text_font(lv_obj_get_child(btn_cancel, 0), &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_font(lv_obj_get_child(btn_cancel, 0), MY_FONT_14, 0);
 
         lv_obj_t *btn_yes = make_btn(btn_row, g_lang->btn_yes,
                                       lv_color_hex(0x2ecc71), cb_takeover_yes, mbox);
         lv_obj_set_size(btn_yes, 110, 36);
-        lv_obj_set_style_text_font(lv_obj_get_child(btn_yes, 0), &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_font(lv_obj_get_child(btn_yes, 0), MY_FONT_14, 0);
 
     } else {
         do_confirm_all_rentals();
@@ -449,18 +506,24 @@ struct PopupArgs {
 };
 
 static lv_timer_t *g_popup_timer = nullptr;
+static lv_obj_t   *g_popup_obj   = nullptr;
 
 static void popup_close_cb(lv_timer_t *t) {
     lv_obj_t *popup = (lv_obj_t *)t->user_data;
     if (popup) lv_obj_del(popup);
     lv_timer_del(t);
     g_popup_timer = nullptr;
+    g_popup_obj   = nullptr;
 }
 
 static void show_popup(const char *msg, bool success) {
     if (g_popup_timer) {
         lv_timer_del(g_popup_timer);
         g_popup_timer = nullptr;
+    }
+    if (g_popup_obj) {
+        lv_obj_del(g_popup_obj);
+        g_popup_obj = nullptr;
     }
 
     lv_obj_t *popup = lv_obj_create(lv_layer_top());
@@ -476,12 +539,13 @@ static void show_popup(const char *msg, bool success) {
     lv_obj_t *lbl = lv_label_create(popup);
     lv_label_set_text(lbl, msg);
     lv_obj_set_style_text_color(lbl, lv_color_white(), 0);
-    lv_obj_set_style_text_font(lbl, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(lbl, MY_FONT_14, 0);
     lv_label_set_long_mode(lbl, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(lbl, 240);
     lv_obj_set_style_text_align(lbl, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_center(lbl);
 
+    g_popup_obj   = popup;
     g_popup_timer = lv_timer_create(popup_close_cb, 2500, popup);
     lv_timer_set_repeat_count(g_popup_timer, 1);
 }
@@ -500,7 +564,7 @@ void ui_show_ota(int percent) {
         lv_obj_t *lbl_title = lv_label_create(scr_ota);
         lv_label_set_text(lbl_title, "Firmware update in progress");
         lv_obj_set_style_text_color(lbl_title, lv_color_hex(0xe0e0e0), 0);
-        lv_obj_set_style_text_font(lbl_title, &lv_font_montserrat_20, 0);
+        lv_obj_set_style_text_font(lbl_title, MY_FONT_20, 0);
         lv_obj_align(lbl_title, LV_ALIGN_CENTER, 0, -50);
 
         bar_ota = lv_bar_create(scr_ota);
@@ -512,7 +576,7 @@ void ui_show_ota(int percent) {
 
         lbl_ota_percent = lv_label_create(scr_ota);
         lv_obj_set_style_text_color(lbl_ota_percent, lv_color_hex(0xaaaaaa), 0);
-        lv_obj_set_style_text_font(lbl_ota_percent, &lv_font_montserrat_20, 0);
+        lv_obj_set_style_text_font(lbl_ota_percent, MY_FONT_20, 0);
         lv_obj_align(lbl_ota_percent, LV_ALIGN_CENTER, 0, 46);
 
         lv_scr_load(scr_ota);
@@ -579,6 +643,7 @@ void ui_show_logged_in(const char *name) {
 
 void ui_show_returning() {
     set_state(AppState::RETURNING);
+    g_scanned_tids.clear();
     // Reset status label
     if (lbl_ret_status) lv_label_set_text(lbl_ret_status, g_lang->scan_to_return);
     lv_scr_load(scr_return);
@@ -586,6 +651,7 @@ void ui_show_returning() {
 
 void ui_show_renting() {
     set_state(AppState::RENTING);
+    g_scanned_tids.clear();
 
     // Clear previous items
     g_items.clear();
@@ -596,7 +662,7 @@ void ui_show_renting() {
     lbl_rent_hint = lv_label_create(rent_list_cont);
     lv_label_set_text(lbl_rent_hint, g_lang->scan_to_rent);
     lv_obj_set_style_text_color(lbl_rent_hint, lv_color_hex(0x666699), 0);
-    lv_obj_set_style_text_font(lbl_rent_hint, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(lbl_rent_hint, MY_FONT_14, 0);
     lv_obj_center(lbl_rent_hint);
 
     lv_scr_load(scr_rent);
@@ -616,6 +682,11 @@ void ui_on_nfc_scanned(uint64_t nfc_id) {
 void ui_on_uhf_return(const char *tid) {
     if (g_state != AppState::RETURNING) return;
 
+    // Deduplicate: ignore tags already processed in this session
+    if (g_scanned_tids.count(tid)) return;
+    g_scanned_tids.insert(tid);
+    g_state_enter = millis();  // reset inactivity timer on each new scan
+
     // Fetch item status
     ItemStatus status;
     if (!api_get_item_status(tid, status)) {
@@ -634,11 +705,8 @@ void ui_on_uhf_return(const char *tid) {
     if (ok) {
         snprintf(msg, sizeof(msg), g_lang->returned_fmt, status.item_name);
         show_popup(msg, true);
-        // Brief pause then log out
-        lv_timer_t *t = lv_timer_create(
-            [](lv_timer_t *) { ui_show_logged_out(); },
-            1800, nullptr);
-        lv_timer_set_repeat_count(t, 1);
+        // Reset status label so the user knows to scan the next item
+        if (lbl_ret_status) lv_label_set_text(lbl_ret_status, g_lang->scan_to_return);
     } else {
         show_popup(g_lang->error_api, false);
     }
@@ -647,7 +715,12 @@ void ui_on_uhf_return(const char *tid) {
 void ui_on_uhf_rent(const char *tid) {
     if (g_state != AppState::RENTING) return;
 
-    // Deduplicate
+    // Fast dedup: ignore tags already seen in this session (before any API call)
+    if (g_scanned_tids.count(tid)) return;
+    g_scanned_tids.insert(tid);
+    g_state_enter = millis();  // reset inactivity timer on each new scan
+
+    // Also skip if already added to the list
     for (auto &item : g_items) {
         if (strcmp(item.tid, tid) == 0) return;
     }
@@ -729,10 +802,16 @@ void ui_tick() {
             break;
 
         case AppState::LOGGED_IN:
+            // Auto-logout after short idle on home screen
+            if (now - g_state_enter > TIMEOUT_LOGOUT_MS) {
+                ui_show_logged_out();
+            }
+            break;
+
         case AppState::RETURNING:
         case AppState::RENTING:
-            // Auto-logout after inactivity
-            if (now - g_state_enter > TIMEOUT_LOGOUT_MS) {
+            // Auto-logout after 5 min; each new UHF scan resets g_state_enter
+            if (now - g_state_enter > TIMEOUT_MODE_MS) {
                 ui_show_logged_out();
             }
             break;
