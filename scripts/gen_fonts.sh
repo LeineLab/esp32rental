@@ -24,6 +24,11 @@ FONT_FILE="$SCRIPT_DIR/Montserrat-Regular.ttf"
 # Character ranges: ASCII + Latin-1 Supplement + Latin Extended-A
 RANGE="0x20-0x7E,0xA0-0x17F"
 
+# LVGL built-in symbol codepoints (from LVGL scripts/built_in_font/built_in_font_gen.py)
+# These come from FontAwesome 5 and are required for LV_SYMBOL_* macros to render.
+SYMBOL_FONT="$PROJECT_DIR/.pio/libdeps/esp32dev/lvgl/scripts/built_in_font/FontAwesome5-Solid+Brands+Regular.woff"
+SYMBOL_RANGE="61441,61448,61451,61452,61452,61453,61457,61459,61461,61465,61468,61473,61478,61479,61480,61502,61507,61512,61515,61516,61517,61521,61522,61523,61524,61543,61544,61550,61552,61553,61556,61559,61560,61561,61563,61587,61589,61636,61637,61639,61641,61664,61671,61674,61683,61724,61732,61787,61931,62016,62017,62018,62019,62020,62087,62099,62212,62189,62810,63426,63650"
+
 # Font sizes used in ui.cpp
 SIZES=(14 20 24 28)
 
@@ -52,15 +57,24 @@ fi
 
 mkdir -p "$OUT_DIR"
 
+if [ ! -f "$SYMBOL_FONT" ]; then
+    echo "Error: LVGL symbol font not found at:" >&2
+    echo "  $SYMBOL_FONT" >&2
+    echo "Run 'pio lib install' or open the project in PlatformIO once to populate .pio/libdeps." >&2
+    exit 1
+fi
+
 for SIZE in "${SIZES[@]}"; do
     OUT="$OUT_DIR/montserrat_ext_${SIZE}.c"
-    echo "Generating montserrat_ext_${SIZE} (${RANGE})..."
+    echo "Generating montserrat_ext_${SIZE} (Latin + LVGL symbols)..."
     lv_font_conv \
         --font "$FONT_FILE" \
         --size "$SIZE" \
         --bpp 4 \
-        --format lvgl \
         --range "$RANGE" \
+        --font "$SYMBOL_FONT" \
+        --range "$SYMBOL_RANGE" \
+        --format lvgl \
         --no-compress \
         --lv-include "lvgl.h" \
         -o "$OUT"

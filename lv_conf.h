@@ -113,10 +113,10 @@
  * from src/fonts/. Otherwise fall back to the built-in ASCII-only fonts. */
 #ifdef LVGL_EXT_FONTS
   #define LV_FONT_CUSTOM_DECLARE \
-    extern lv_font_t montserrat_ext_14; \
-    extern lv_font_t montserrat_ext_20; \
-    extern lv_font_t montserrat_ext_24; \
-    extern lv_font_t montserrat_ext_28;
+    extern const lv_font_t montserrat_ext_14; \
+    extern const lv_font_t montserrat_ext_20; \
+    extern const lv_font_t montserrat_ext_24; \
+    extern const lv_font_t montserrat_ext_28;
   #define LV_FONT_DEFAULT &montserrat_ext_14
 #else
   #define LV_FONT_CUSTOM_DECLARE
