@@ -446,51 +446,40 @@ static void cb_confirm_rental(lv_event_t *) {
     }
 
     if (has_conflict) {
-        // Show takeover popup
-        static const char *btns[] = {nullptr, nullptr, nullptr};  // filled below
-        // LVGL msgbox with custom buttons
         lv_obj_t *mbox = lv_obj_create(lv_layer_top());
-        lv_obj_set_size(mbox, 380, 160);
+        lv_obj_set_size(mbox, 380, 165);
         lv_obj_center(mbox);
+        lv_obj_clear_flag(mbox, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_set_style_bg_color(mbox, lv_color_hex(0x1a1a2e), 0);
         lv_obj_set_style_border_color(mbox, lv_color_hex(0x4a90d9), 0);
         lv_obj_set_style_border_width(mbox, 2, 0);
         lv_obj_set_style_radius(mbox, 10, 0);
-        lv_obj_set_style_pad_all(mbox, 12, 0);
-        lv_obj_set_flex_flow(mbox, LV_FLEX_FLOW_COLUMN);
-        lv_obj_set_flex_align(mbox, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
-                              LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_all(mbox, 0, 0);
 
         lv_obj_t *lbl_title = lv_label_create(mbox);
         lv_label_set_text(lbl_title, g_lang->takeover_title);
         lv_obj_set_style_text_font(lbl_title, MY_FONT_14, 0);
         lv_obj_set_style_text_color(lbl_title, lv_color_hex(0xff9900), 0);
+        lv_obj_align(lbl_title, LV_ALIGN_TOP_MID, 0, 12);
 
         lv_obj_t *lbl_msg = lv_label_create(mbox);
         lv_label_set_text(lbl_msg, g_lang->takeover_msg);
         lv_obj_set_style_text_font(lbl_msg, MY_FONT_14, 0);
         lv_obj_set_style_text_color(lbl_msg, lv_color_hex(0xcccccc), 0);
         lv_label_set_long_mode(lbl_msg, LV_LABEL_LONG_WRAP);
-        lv_obj_set_width(lbl_msg, 356);
+        lv_obj_set_width(lbl_msg, 340);
+        lv_obj_align(lbl_msg, LV_ALIGN_TOP_MID, 0, 40);
 
-        // Button row
-        lv_obj_t *btn_row = lv_obj_create(mbox);
-        lv_obj_set_size(btn_row, lv_pct(100), LV_SIZE_CONTENT);
-        lv_obj_set_flex_flow(btn_row, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(btn_row, LV_FLEX_ALIGN_SPACE_EVENLY,
-                              LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_bg_opa(btn_row, LV_OPA_TRANSP, 0);
-        lv_obj_set_style_border_width(btn_row, 0, 0);
-        lv_obj_set_style_pad_all(btn_row, 0, 0);
-
-        lv_obj_t *btn_cancel = make_btn(btn_row, g_lang->btn_cancel,
+        lv_obj_t *btn_cancel = make_btn(mbox, g_lang->btn_cancel,
                                          lv_color_hex(0x555577), cb_takeover_cancel, mbox);
-        lv_obj_set_size(btn_cancel, 110, 36);
+        lv_obj_set_size(btn_cancel, 120, 36);
+        lv_obj_align(btn_cancel, LV_ALIGN_BOTTOM_LEFT, 16, -12);
         lv_obj_set_style_text_font(lv_obj_get_child(btn_cancel, 0), MY_FONT_14, 0);
 
-        lv_obj_t *btn_yes = make_btn(btn_row, g_lang->btn_yes,
+        lv_obj_t *btn_yes = make_btn(mbox, g_lang->btn_yes,
                                       lv_color_hex(0x2ecc71), cb_takeover_yes, mbox);
-        lv_obj_set_size(btn_yes, 110, 36);
+        lv_obj_set_size(btn_yes, 120, 36);
+        lv_obj_align(btn_yes, LV_ALIGN_BOTTOM_RIGHT, -16, -12);
         lv_obj_set_style_text_font(lv_obj_get_child(btn_yes, 0), MY_FONT_14, 0);
 
     } else {
