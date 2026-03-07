@@ -42,6 +42,10 @@ struct Lang {
     const char *error_api;           // "API error, try again"
     const char *no_connection;       // "No connection"
     const char *rental_confirmed;    // "Rental confirmed!"
+
+    // Delete item confirm dialog
+    const char *remove_title;        // "Remove item?"
+    const char *btn_remove;          // "Remove"
 };
 
 static const Lang LANG_EN = {
@@ -78,6 +82,9 @@ static const Lang LANG_EN = {
     .error_api        = "API error, try again",
     .no_connection    = "No connection",
     .rental_confirmed = "Rental confirmed!",
+
+    .remove_title     = "Remove item?",
+    .btn_remove       = "Remove",
 };
 
 static const Lang LANG_DE = {
@@ -114,6 +121,9 @@ static const Lang LANG_DE = {
     .error_api        = "API-Fehler, erneut versuchen",
     .no_connection    = "Keine Verbindung",
     .rental_confirmed = "Ausleihe bestätigt!",
+
+    .remove_title     = "Gegenstand entfernen?",
+    .btn_remove       = "Entfernen",
 };
 
 // Active language — set at runtime

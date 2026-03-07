@@ -84,10 +84,12 @@ static lv_timer_t *g_popup_timer  = nullptr;
 static lv_obj_t   *g_popup_obj    = nullptr;
 static lv_obj_t   *g_loading_obj  = nullptr;  // "please wait" overlay during blocking API calls
 static bool        g_confirm_pending = false;  // deferred confirm from button callback
+static int         g_delete_pending_idx = -1;  // item index pending delete confirmation
 
 // Function Prototypes
 static void show_popup(const char *msg, bool success);
 static void hide_loading();
+static void cb_delete_item(lv_event_t *e);  // forward-declared for do_delete_item
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -286,31 +288,81 @@ static void cb_rent_back(lv_event_t *) {
     ui_show_logged_in(g_user_name);
 }
 
-static void cb_delete_item(lv_event_t *e) {
-    // user_data = index in g_items
-    int idx = (int)(intptr_t)lv_event_get_user_data(e);
+static void do_delete_item(int idx) {
     if (idx < 0 || idx >= (int)g_items.size()) return;
 
-    // Remove LVGL row
     lv_obj_del(g_items[idx].row_obj);
     g_items.erase(g_items.begin() + idx);
 
-    // Re-tag remaining items (indices shifted)
-    // Walk all children of rent_list_cont and update user_data on delete buttons
-    // Simpler: re-assign indices to remaining items
+    // Re-index the delete-button user_data for all remaining rows
     for (int i = 0; i < (int)g_items.size(); i++) {
-        lv_obj_t *row = g_items[i].row_obj;
-        // Last child of row is the delete button
+        lv_obj_t *row    = g_items[i].row_obj;
         lv_obj_t *del_btn = lv_obj_get_child(row, lv_obj_get_child_cnt(row) - 1);
         lv_obj_remove_event_cb(del_btn, cb_delete_item);
         lv_obj_add_event_cb(del_btn, cb_delete_item, LV_EVENT_CLICKED,
                             (void *)(intptr_t)i);
     }
 
-    // Show hint if list is now empty
     if (g_items.empty() && lbl_rent_hint) {
         lv_obj_clear_flag(lbl_rent_hint, LV_OBJ_FLAG_HIDDEN);
     }
+}
+
+static void cb_delete_cancel(lv_event_t *e) {
+    lv_obj_t *mbox = (lv_obj_t *)lv_event_get_user_data(e);
+    lv_obj_del(mbox);
+    g_delete_pending_idx = -1;
+}
+
+static void cb_delete_confirm(lv_event_t *e) {
+    lv_obj_t *mbox = (lv_obj_t *)lv_event_get_user_data(e);
+    lv_obj_del(mbox);
+    do_delete_item(g_delete_pending_idx);
+    g_delete_pending_idx = -1;
+}
+
+static void cb_delete_item(lv_event_t *e) {
+    int idx = (int)(intptr_t)lv_event_get_user_data(e);
+    if (idx < 0 || idx >= (int)g_items.size()) return;
+
+    g_delete_pending_idx = idx;
+
+    lv_obj_t *mbox = lv_obj_create(lv_layer_top());
+    lv_obj_set_size(mbox, 320, 140);
+    lv_obj_center(mbox);
+    lv_obj_clear_flag(mbox, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_bg_color(mbox, lv_color_hex(CLR_BG), 0);
+    lv_obj_set_style_border_color(mbox, lv_color_hex(CLR_DANGER), 0);
+    lv_obj_set_style_border_width(mbox, 2, 0);
+    lv_obj_set_style_radius(mbox, 10, 0);
+    lv_obj_set_style_pad_all(mbox, 0, 0);
+
+    lv_obj_t *lbl_title = lv_label_create(mbox);
+    lv_label_set_text(lbl_title, g_lang->remove_title);
+    lv_obj_set_style_text_font(lbl_title, MY_FONT_14, 0);
+    lv_obj_set_style_text_color(lbl_title, lv_color_hex(CLR_ERROR), 0);
+    lv_obj_align(lbl_title, LV_ALIGN_TOP_MID, 0, 14);
+
+    lv_obj_t *lbl_name = lv_label_create(mbox);
+    lv_label_set_text(lbl_name, g_items[idx].name);
+    lv_obj_set_style_text_font(lbl_name, MY_FONT_14, 0);
+    lv_obj_set_style_text_color(lbl_name, lv_color_hex(CLR_TEXT_SECONDARY), 0);
+    lv_label_set_long_mode(lbl_name, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(lbl_name, 280);
+    lv_obj_set_style_text_align(lbl_name, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(lbl_name, LV_ALIGN_TOP_MID, 0, 40);
+
+    lv_obj_t *btn_cancel = make_btn(mbox, g_lang->btn_cancel,
+                                     lv_color_hex(CLR_BTN_SECONDARY), cb_delete_cancel, mbox);
+    lv_obj_set_size(btn_cancel, 120, 36);
+    lv_obj_align(btn_cancel, LV_ALIGN_BOTTOM_LEFT, 16, -12);
+    lv_obj_set_style_text_font(lv_obj_get_child(btn_cancel, 0), MY_FONT_14, 0);
+
+    lv_obj_t *btn_remove = make_btn(mbox, g_lang->btn_remove,
+                                     lv_color_hex(CLR_DANGER), cb_delete_confirm, mbox);
+    lv_obj_set_size(btn_remove, 120, 36);
+    lv_obj_align(btn_remove, LV_ALIGN_BOTTOM_RIGHT, -16, -12);
+    lv_obj_set_style_text_font(lv_obj_get_child(btn_remove, 0), MY_FONT_14, 0);
 }
 
 // Forward declaration
