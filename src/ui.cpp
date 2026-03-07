@@ -78,8 +78,15 @@ static bool          g_login_pending    = false;
 // Cooldown after an unknown-card scan so the same card doesn't retrigger immediately
 static unsigned long g_nfc_cooldown_until = 0;
 
-// Function Prototype
+// Please wait overlays
+static lv_timer_t *g_popup_timer  = nullptr;
+static lv_obj_t   *g_popup_obj    = nullptr;
+static lv_obj_t   *g_loading_obj  = nullptr;  // "please wait" overlay during blocking API calls
+static bool        g_confirm_pending = false;  // deferred confirm from button callback
+
+// Function Prototypes
 static void show_popup(const char *msg, bool success);
+static void hide_loading();
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -405,7 +412,7 @@ static void do_confirm_all_rentals();
 static void cb_takeover_yes(lv_event_t *e) {
     lv_obj_t *mbox = (lv_obj_t *)lv_event_get_user_data(e);
     lv_obj_del(mbox);
-    do_confirm_all_rentals();
+    g_confirm_pending = true;  // defer to ui_tick so loading overlay can flush first
 }
 
 static void cb_takeover_cancel(lv_event_t *e) {
@@ -425,6 +432,7 @@ static void do_confirm_all_rentals() {
             all_ok = false;
         }
     }
+    hide_loading();
     // Show confirmation popup, then log out after it closes
     show_popup(all_ok ? g_lang->rental_confirmed : g_lang->error_api, all_ok);
     lv_timer_t *t = lv_timer_create(
@@ -483,19 +491,11 @@ static void cb_confirm_rental(lv_event_t *) {
         lv_obj_set_style_text_font(lv_obj_get_child(btn_yes, 0), MY_FONT_14, 0);
 
     } else {
-        do_confirm_all_rentals();
+        g_confirm_pending = true;  // defer to ui_tick so loading overlay can flush first
     }
 }
 
 // ── Show a brief popup overlay ────────────────────────────────────────────────
-
-struct PopupArgs {
-    char   msg[96];
-    bool   success;
-};
-
-static lv_timer_t *g_popup_timer = nullptr;
-static lv_obj_t   *g_popup_obj   = nullptr;
 
 static void popup_close_cb(lv_timer_t *t) {
     lv_obj_t *popup = (lv_obj_t *)t->user_data;
@@ -537,6 +537,36 @@ static void show_popup(const char *msg, bool success) {
     g_popup_obj   = popup;
     g_popup_timer = lv_timer_create(popup_close_cb, 2500, popup);
     lv_timer_set_repeat_count(g_popup_timer, 1);
+}
+
+// ── Loading overlay (shown during blocking API calls) ─────────────────────────
+
+static void show_loading() {
+    if (g_loading_obj) return;
+
+    g_loading_obj = lv_obj_create(lv_layer_top());
+    lv_obj_set_size(g_loading_obj, 260, 56);
+    lv_obj_center(g_loading_obj);
+    lv_obj_set_style_bg_color(g_loading_obj, lv_color_hex(0x1a1a2e), 0);
+    lv_obj_set_style_border_color(g_loading_obj, lv_color_hex(0x4a90d9), 0);
+    lv_obj_set_style_border_width(g_loading_obj, 1, 0);
+    lv_obj_set_style_radius(g_loading_obj, 8, 0);
+    lv_obj_set_style_shadow_width(g_loading_obj, 0, 0);
+    lv_obj_clear_flag(g_loading_obj, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t *lbl = lv_label_create(g_loading_obj);
+    lv_label_set_text(lbl, g_lang->loading);
+    lv_obj_set_style_text_color(lbl, lv_color_hex(0x4a90d9), 0);
+    lv_obj_set_style_text_font(lbl, MY_FONT_20, 0);
+    lv_obj_center(lbl);
+
+    lv_timer_handler();  // flush frame to display before the blocking API call
+}
+
+static void hide_loading() {
+    if (!g_loading_obj) return;
+    lv_obj_del(g_loading_obj);
+    g_loading_obj = nullptr;
 }
 
 // ── OTA progress screen ───────────────────────────────────────────────────────
@@ -599,6 +629,7 @@ void ui_init(lv_disp_t *disp) {
 // ── Transitions ───────────────────────────────────────────────────────────────
 
 void ui_show_logged_out() {
+    hide_loading();
     set_state(AppState::LOGGED_OUT);
     g_nfc_id = 0;
     memset(g_user_name, 0, sizeof(g_user_name));
@@ -608,6 +639,7 @@ void ui_show_logged_out() {
 }
 
 void ui_show_not_authorized() {
+    hide_loading();
     set_state(AppState::NOT_AUTHORIZED);
     // Rebuild labels with current language
     lv_obj_clean(scr_noauth);
@@ -617,6 +649,7 @@ void ui_show_not_authorized() {
 }
 
 void ui_show_logged_in(const char *name) {
+    hide_loading();
     set_state(AppState::LOGGED_IN);
     strlcpy(g_user_name, name, sizeof(g_user_name));
 
@@ -677,19 +710,23 @@ void ui_on_uhf_return(const char *tid) {
     g_state_enter = millis();  // reset inactivity timer on each new scan
 
     // Fetch item status
+    show_loading();
     ItemStatus status;
     if (!api_get_item_status(tid, status)) {
-        if (lbl_ret_status) lv_label_set_text(lbl_ret_status, g_lang->item_not_found);
+        hide_loading();
+        show_popup(g_lang->item_not_found, false);
         return;
     }
 
     if (!status.is_rented || status.rented_by_id != g_nfc_id) {
+        hide_loading();
         show_popup(g_lang->not_your_rental, false);
         return;
     }
 
     // Return the item
     bool ok = api_return_item(status.rental_id);
+    hide_loading();
     char msg[96];
     if (ok) {
         snprintf(msg, sizeof(msg), g_lang->returned_fmt, status.item_name);
@@ -716,8 +753,14 @@ void ui_on_uhf_rent(const char *tid) {
     if ((int)g_items.size() >= MAX_SCANNED_ITEMS) return;
 
     // Fetch status
+    show_loading();
     ItemStatus status;
-    if (!api_get_item_status(tid, status)) return;
+    if (!api_get_item_status(tid, status)) {
+        hide_loading();
+        show_popup(g_lang->item_not_found, false);
+        return;
+    }
+    hide_loading();
 
     ScannedItem item;
     strlcpy(item.tid,  tid,             sizeof(item.tid));
@@ -737,6 +780,15 @@ void ui_on_uhf_rent(const char *tid) {
 void ui_tick() {
     unsigned long now = millis();
 
+    // Deferred confirm rental (button callback sets flag; we handle it here so
+    // show_loading() can call lv_timer_handler() safely from outside an LVGL callback)
+    if (g_confirm_pending) {
+        g_confirm_pending = false;
+        show_loading();
+        do_confirm_all_rentals();
+        return;
+    }
+
     // Handle pending login (async API call after NFC scan)
     if (g_login_pending) {
         g_login_pending = false;
@@ -747,20 +799,22 @@ void ui_tick() {
             return;
         }
 
+        show_loading();
         UserInfo user;
         if (!api_get_user(g_pending_nfc, user)) {
             // Card UID is not in the system at all — brief popup, stay on logged-out screen
+            hide_loading();
             show_popup(g_lang->card_unknown, false);
             g_nfc_cooldown_until = millis() + 3000;  // suppress re-scan for 3 s
             return;
         }
         if (!api_check_rental_auth(g_pending_nfc)) {
             // Card is known but user has no rental permission — full error screen
-            ui_show_not_authorized();
+            ui_show_not_authorized();  // calls hide_loading() internally
             return;
         }
         g_nfc_id = g_pending_nfc;
-        ui_show_logged_in(user.name);
+        ui_show_logged_in(user.name);  // calls hide_loading() internally
         return;
     }
 
